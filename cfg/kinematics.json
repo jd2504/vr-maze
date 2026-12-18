@@ -3,26 +3,48 @@
     "euler_order": "YXZ",
     "v_artifact_threshold": 5,
     "artifact_pad": 4,
-    "event_artifact_pad": 25,
-    "event_artifact_fields": ["turn", "teleport"],
+    "event_artifact_pad": 5,
+    "event_artifact_fields": [],
     "svt": {
         "minEventDuration": 0.03,
-        "velThresh": 40,
         "maxEventDuration": 1.0,
         "applySG": true,
         "sgLength": 0.1,
-        "applyLPF": true,
+        "applyLPF": false,
         "lpfCutoff": 15.0,
         "lpfOrder": 4
     },
+    "ema": {
+	"positionLPF": true,
+	"positionLPFCutoff": 5.0,
+	"positionLPFOrder": 4,
+	"applyLPF": true,
+	"lpfCutoff": 10.0,
+	"lpfOrder": 4
+    },
     "amplitude_ceiling": {
-        "EIH": 50,
-        "HIS": 90,
-        "EIS": 90
+        "EIH": 360,
+        "HIS": 360,
+        "EIS": 360
     },
     "signals": {
-        "HIS": {"field": "camera_rotation_q", "fmt": "quat", "mask_events": true},
-        "EIH": {"field": "eye_rotation_q", "fmt": "quat", "mask_events": false},
-        "EIS": {"field": "gaze_target_rotation_q", "fmt": "quat", "mask_events": true}
+        "HIS": {
+	    "field": "quat",
+	    "fmt": "quat",
+	    "mask_events": false,
+	    "velThresh": 25
+	},
+        "EIH": {
+	    "field": "eye_rotation_q",
+	    "fmt": "quat",
+	    "mask_events": false,
+	    "velThresh": 25
+	},
+        "EIS": {
+	    "field": "gaze_target_rotation_q",
+	    "fmt": "quat",
+	    "mask_events": true,
+	    "velThresh": 25
+	}
     }
 }
