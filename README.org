@@ -2,6 +2,8 @@
 #+AUTHOR: jd
 #+DATE: 2026-12-19
 
+This repo contains algorithms for coordinated head movement and eye movement (saccade) detection and their neural responses. Movement detection algorithms used are: Smoothed Velocity Threshold (SVT) detection and the Engbert Mergenthaler Algorithm (EMA) for saccades.
+
 * Directory layout
 
 #+begin_example
