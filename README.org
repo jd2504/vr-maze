@@ -1,0 +1,358 @@
+#+TITLE: VR-maze library reference and usage
+#+AUTHOR: jd
+#+DATE: 2026-12-19
+
+* Directory layout
+
+#+begin_example
+cfg/
+  config.json          signal definitions, detector params, thresholds
+
+lib/
+  quat.py              quaternion processing, artifact removal, euler conversion
+  svt.py               SVT and EMA movement detectors, feature extraction
+  pipeline.py          config loader, trial filtering, event masking,
+                       high-level feature extraction, VOR analysis
+#+end_example
+
+* cfg/config.json structure
+
+#+begin_example
+fs                     sampling rate (100 Hz)
+euler_order            rotation order ("YXZ": yaw, pitch, roll)
+v_artifact_threshold   deg/sample spike threshold for quat artifact removal
+artifact_pad           samples NaN-padded around artifacts
+event_artifact_pad     samples padded around turn/teleport markers
+event_artifact_fields  which event fields to mask (e.g. ["turn","teleport"])
+
+svt:                   SVT detector params
+  velThresh            (set per-signal, not here)
+  minEventDuration     seconds
+  maxEventDuration     seconds
+  applySG / sgLength   Savitzky-Golay smoothing on velocity
+  applyLPF / lpfCutoff Butterworth LPF on velocity (currently disabled)
+
+ema:                   EMA detector params
+  positionLPF          LPF on position before EMA kernel
+  applyLPF             LPF on EMA velocity before threshold
+
+amplitude_ceiling:     per-signal max amplitude (deg); events above are dropped
+signals:               per-signal config (field, fmt, mask_events, velThresh)
+#+end_example
+
+* Method flow
+
+** Quaternion cleaning (quat.py)
+
+#+begin_example
+raw quat [w,x,y,z]
+    |
+    | reindex to [x,y,z,w] (scipy format)
+    v
+prep_signal()
+    |
+    |-- if event_mask: NaN masked samples → interp_quats()
+    |
+    |-- remove_quat_artifacts()
+    |       v_from_quat() → find spikes > v_artifact_threshold
+    |       NaN-pad ±artifact_pad samples around spikes
+    |       (skip_mask excludes event-masked regions from detection)
+    |
+    |-- interp_quats()
+    |       linear interp NaN components, renormalize to unit quat
+    |
+    v
+(cleaned quats, euler angles)
+#+end_example
+
+** SVT movement detection (svt.py)
+
+#+begin_example
+cleaned quats
+    |
+    v
+detect_movements()
+    |
+    |-- v_from_quat() * fs → velocity magnitude (deg/s)
+    |
+    |-- if event_mask: interp velocity over masked regions
+    |
+    |-- optional LPF (Butterworth, currently disabled)
+    |
+    |-- optional SavGol smoothing
+    |
+    |-- get_velocity_events()
+    |       threshold crossing at velThresh
+    |       _get_event_onset()   walk backward to local v minimum
+    |       _get_event_offset()  walk forward to local v minimum
+    |       filter by duration [minEventDuration, maxEventDuration]
+    |
+    v
+(onsets, offsets, vel_filtered)
+    |
+    v
+extract_movement_features()
+    |-- amplitude:  quat dot-product geodesic (deg)
+    |-- peak vel:   max(vel_filtered[on:off])
+    |-- direction:  arctan2 of relative rotation vector
+    v
+(amplitudes, peak_velocities, directions)
+#+end_example
+
+** EMA saccade detection (svt.py)
+
+#+begin_example
+cleaned quats
+    |
+    v
+ema_detect()
+    |
+    |-- quats → euler (yaw unwrapped, pitch)
+    |
+    |-- if event_mask: interp position over masked regions
+    |
+    |-- optional position LPF (removes tracker jitter)
+    |
+    |-- _ema_velocity(): 5-point central difference kernel → v_yaw, v_pitch
+    |
+    |-- optional velocity LPF
+    |
+    |-- _ema_threshold(): median-based σ per component
+    |       thresh = η * σ  (default η=6.0)
+    |
+    |-- elliptic criterion: (v_yaw/thresh_yaw)² + (v_pitch/thresh_pitch)² > 1
+    |
+    |-- refine onsets/offsets + duration filter (uses SVT helpers)
+    |
+    v
+(onsets, offsets, vel_mag, {yaw: thresh_yaw, pitch: thresh_pitch})
+#+end_example
+
+** High-level pipeline (pipeline.py)
+
+#+begin_example
+data file ({sub}-data.p)
+    |
+    v
+load_config()          read cfg/config.json
+get_valid_trials()     maze_valid filter + check_tracking_quality()
+    |
+    v
+process_dataset()      loops signals × trials:
+    |
+    |-- build_event_mask()   (only if signal.mask_events = true)
+    |       pads ±event_artifact_pad around turn/teleport markers
+    |
+    |-- prep_signal()        quat cleaning per trial
+    |
+    |-- process_signal_from_quats()
+    |       detect_movements() per trial
+    |       extract_movement_features() per trial
+    |       amplitude ceiling filter
+    |
+    v
+{signal: {amplitudes, velocities, directions}}
+#+end_example
+
+** TRF feature extraction (final/02_trf_fit.py)
+
+#+begin_example
+per trial:
+    |
+    |-- detect_onsets(exp, config, 'EIH')
+    |       prep_signal() → detect_movements()
+    |       → onset impulse train (SO), peak velocity at onset (SA)
+    |
+    |-- detect_onsets(exp, config, 'HIS')
+    |       → onset impulse train (HO), peak velocity at onset (HA)
+    |       → continuous velocity (hvel), rectified acceleration (haccel)
+    |
+    v
+z-score feature trains across trials
+    |
+    v
+BandedTRF.fit()
+    baseline: [SO, SA]
+    sparse:   [SO, SA, HO, HA]
+    dense:    [SO, SA, hvel, haccel]
+#+end_example
+
+* Code examples
+
+** Loading config and data
+
+#+begin_src python
+from lib.pipeline import load_config, get_valid_trials
+import naplib as nl
+
+config = load_config()                       # reads cfg/config.json
+x = nl.io.load('/path/to/38-data.p')
+valid = get_valid_trials(x)                  # maze_valid + quality filter
+#+end_src
+
+** Cleaning quaternions
+
+#+begin_src python
+from lib.quat import prep_signal
+
+exp = x[valid[0]]
+q, euler = prep_signal(
+    exp['eye_rotation_q'].copy(),            # raw [w,x,y,z]
+    fmt='quat',
+    v_threshold=config['v_artifact_threshold'],  # 5 deg/sample
+    pad=config['artifact_pad'],                  # 4 samples
+    euler_order='YXZ',
+    event_mask=None,                             # no masking for EIH
+)
+# q: cleaned quats [x,y,z,w], shape (n, 4)
+# euler: [yaw, pitch, roll] in degrees, shape (n, 3)
+#+end_src
+
+** Cleaning EIS with event masking
+
+#+begin_src python
+from lib.pipeline import build_event_mask
+from lib.quat import prep_signal
+
+n = len(exp['gaze_target_rotation_q'])
+mask = build_event_mask(
+    exp,
+    event_fields=['turn', 'teleport'],
+    pad=config['event_artifact_pad'],            # 5 samples each side
+    n=n,
+)
+
+q_eis, euler_eis = prep_signal(
+    exp['gaze_target_rotation_q'].copy(),
+    fmt='quat',
+    v_threshold=config['v_artifact_threshold'],
+    pad=config['artifact_pad'],
+    euler_order='YXZ',
+    event_mask=mask,                              # interpolate over turns
+)
+#+end_src
+
+** SVT detection
+
+#+begin_src python
+import numpy as np
+from lib.quat import v_from_quat
+from lib.svt import detect_movements, extract_movement_features
+
+fs = config['fs']
+svt_cfg = config['svt'].copy()
+svt_cfg['velThresh'] = config['signals']['EIH']['velThresh']  # 25
+
+t = np.linspace(0, len(q) / fs, len(q))
+onsets, offsets, vel_filt = detect_movements(q, t, svt_cfg)
+
+amp, pkv, dirs = extract_movement_features(q, onsets, offsets, vel_filt)
+#+end_src
+
+** EMA detection
+
+#+begin_src python
+from lib.svt import ema_detect
+
+onsets, offsets, vel_mag, thresholds = ema_detect(
+    q, t, config,                             # full config (uses svt + ema sections)
+    eta=6.0,
+    euler_order='YXZ',
+    event_mask=None,
+)
+# thresholds = {'yaw': float, 'pitch': float}
+#+end_src
+
+** Building TRF feature trains (e.g., 02_trf_fit.py)
+
+#+begin_src python
+from lib.pipeline import build_event_mask
+from lib.quat import prep_signal
+from lib.svt import detect_movements
+
+def detect_onsets(exp, config, signal_key):
+    sig_cfg = config['signals'][signal_key]
+    svt_cfg = config['svt'].copy()
+    svt_cfg['velThresh'] = sig_cfg['velThresh']
+
+    n_raw = len(exp[sig_cfg['field']])
+    mask = None
+    if sig_cfg.get('mask_events'):
+        mask = build_event_mask(exp, config.get('event_artifact_fields', []),
+                                config.get('event_artifact_pad', 5), n_raw)
+
+    q, _ = prep_signal(exp[sig_cfg['field']].copy(), 'quat',
+                       config['v_artifact_threshold'], config['artifact_pad'],
+                       config.get('euler_order', 'YXZ'), event_mask=mask)
+
+    t = np.linspace(0, len(q) / config['fs'], len(q))
+    onsets, offsets, vel_filt = detect_movements(q, t, svt_cfg, event_mask=mask)
+    peak_velocity = np.array([vel_filt[on:off+1].max()
+                              for on, off in zip(onsets, offsets)])
+
+    return {'onsets': onsets, 'offsets': offsets,
+            'velocity': vel_filt, 'peak_velocity': peak_velocity}
+
+# usage per trial:
+eye = detect_onsets(exp, config, 'EIH')
+n_samples = exp['eeg'].shape[0]
+
+so_train = np.zeros(n_samples)               # saccade onset impulse
+sa_train = np.zeros(n_samples)               # peak velocity at onset
+so_train[eye['onsets']] = 1.0
+sa_train[eye['onsets']] = eye['peak_velocity']
+
+head = detect_onsets(exp, config, 'HIS')
+hvel = head['velocity'][:n_samples]           # continuous velocity
+haccel = np.maximum(np.diff(hvel, prepend=0), 0)  # rectified acceleration
+#+end_src
+
+** Batch processing all subjects (from 01_behavioral)
+
+#+begin_src python
+from lib.pipeline import load_config, process_dataset
+import glob
+
+config = load_config()
+files = sorted(glob.glob('/path/to/data/*-data.p'))
+
+combined = {sig: {'amp': [], 'pkv': [], 'dir': []}
+            for sig in config['signals']}
+
+for fpath in files:
+    results = process_dataset(fpath, config)
+    for sig_name, feat in results.items():
+        if len(feat['amplitudes']) > 0:
+            combined[sig_name]['amp'].append(feat['amplitudes'])
+            combined[sig_name]['pkv'].append(feat['velocities'])
+            combined[sig_name]['dir'].append(feat['directions'])
+
+# concatenate across subjects
+for sig in combined:
+    for key in combined[sig]:
+        combined[sig][key] = np.concatenate(combined[sig][key])
+#+end_src
+
+** Euler velocity (yaw/pitch decomposition)
+
+#+begin_src python
+from lib.quat import euler_velocity
+
+v_yaw, v_pitch = euler_velocity(q, fs=100, euler_order='YXZ')
+# v_yaw:   deg/s, unwrapped to handle ±180 wrapping
+# v_pitch: deg/s
+#+end_src
+
+** VOR analysis
+
+#+begin_src python
+from lib.pipeline import process_vor
+
+results = process_vor('/path/to/38-data.p', config,
+                      pre_ms=200, post_ms=500, eis_thresh=10.0)
+
+# results['vor']['head_L']   (n_events, 70) yaw velocity epochs
+# results['vor']['eye_L']    matching EIH epochs
+# results['vor']['gains_L']  per-event VOR gain = -(eye peak v)/(head peak v)
+# results['vor']['tax']      time axis in seconds
+#+end_src
