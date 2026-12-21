@@ -53,18 +53,20 @@ raw quat [w,x,y,z]
     v
 prep_signal()
     |
-    |-- if event_mask: NaN masked samples → interp_quats()
-    |
     |-- remove_quat_artifacts()
     |       v_from_quat() → find spikes > v_artifact_threshold
     |       NaN-pad ±artifact_pad samples around spikes
-    |       (skip_mask excludes event-masked regions from detection)
+    |       (skip_mask: event-masked regions skipped, not flagged as artifacts)
     |
     |-- interp_quats()
     |       linear interp NaN components, renormalize to unit quat
     |
     v
 (cleaned quats, euler angles)
+
+Note: event masking (snap turns/teleports) is NOT handled here.
+Turn quaternions pass through unchanged. Event masking is applied
+downstream in velocity space by detect_movements() / ema_detect().
 #+end_example
 
 ** SVT movement detection (svt.py)
