@@ -73,9 +73,10 @@ def prep_signal(raw_data, fmt, v_threshold, pad=4, euler_order='YXZ', event_mask
 
     fmt='quat': artifact removal + interp, then euler.
     fmt='euler': convert to quat, clean, back to euler.
-    event_mask: optional bool array; True indices are interpolated at
-    the quaternion level before artifact removal, preventing turn/teleport
-    jumps from being smeared by the artifact interpolation pipeline.
+    event_mask: optional bool array; True indices are skipped during
+    artifact detection (prevents snap turns/teleports from triggering
+    artifact removal). Event masking for velocity is handled downstream
+    in detect_movements() / ema_detect().
     """
     if fmt == 'quat':
         raw_data = raw_data[:, [1, 2, 3, 0]]  # reindex tracker axes to match pitch/yaw elsewhere
@@ -84,11 +85,6 @@ def prep_signal(raw_data, fmt, v_threshold, pad=4, euler_order='YXZ', event_mask
         # Unity stores euler as [X,Y,Z]... reorder to match euler_order 'YXZ' -> [Y,X,Z]
         raw_data = raw_data[:, [1, 0, 2]]
         quat = euler_to_quat(raw_data, euler_order)
-
-    # interpolate quats over event-masked regions before artifact removal
-    if event_mask is not None and event_mask.any():
-        quat[event_mask] = np.nan
-        quat = interp_quats(quat)
 
     quat = remove_quat_artifacts(quat, v_threshold, pad, skip_mask=event_mask)
     quat = interp_quats(quat)

@@ -13,7 +13,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_config(path=None):
-    """Load JSON config; defaults to cfg/kinematics.json at the project root."""
+    """Load JSON config; defaults to cfg/config.json at the project root."""
     if path is None:
         path = _PROJECT_ROOT / 'cfg' / 'config.json'
     with open(path) as f:

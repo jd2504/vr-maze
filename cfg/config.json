@@ -4,7 +4,7 @@
     "v_artifact_threshold": 5,
     "artifact_pad": 4,
     "event_artifact_pad": 5,
-    "event_artifact_fields": [],
+    "event_artifact_fields": ["turn", "teleport"],
     "svt": {
         "minEventDuration": 0.03,
         "maxEventDuration": 1.0,
