@@ -12,7 +12,8 @@
         "sgLength": 0.1,
         "applyLPF": false,
         "lpfCutoff": 15.0,
-        "lpfOrder": 4
+        "lpfOrder": 4,
+        "integrated_amplitude": true
     },
     "ema": {
 	"positionLPF": true,

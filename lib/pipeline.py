@@ -78,7 +78,8 @@ def process_signal_from_quats(quats_list, signal_name, fs, cfg, amp_ceiling=None
             continue
 
         amp, vel, dirs = extract_movement_features(
-            quat, onsets, offsets, vel_filtered
+            quat, onsets, offsets, vel_filtered,
+            fs=fs, integrated_amplitude=cfg.get('integrated_amplitude', True)
         )
         all_amp.append(amp)
         all_vel.append(vel)

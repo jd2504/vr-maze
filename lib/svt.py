@@ -105,22 +105,33 @@ def detect_movements(quats, t, cfg, event_mask=None):
     return onsets, offsets, vel_mag
 
 
-def extract_movement_features(quats, onsets, offsets, vel_filtered):
-    """Extract amplitude, peak v, and direction for each detected movement"""
+def extract_movement_features(quats, onsets, offsets, vel_filtered,
+                               fs=100, integrated_amplitude=True):
+    """Extract amplitude, peak v, and direction for each detected movement
+
+    integrated_amplitude: if True, amplitude = integrated velocity (path length,
+        robust to discontinuities spanned by velocity interpolation). If False,
+        amplitude = quaternion geodesic distance (start-to-end displacement).
+    """
     amplitudes = []
     peak_velocities = []
     directions = []
 
     for on, off in zip(onsets, offsets):
-        q_start = quats[on]
-        q_end = quats[off]
-        dot = np.abs(np.dot(q_start, q_end))
-        dot = np.clip(dot, -1.0, 1.0)
-        amp_deg = np.degrees(2 * np.arccos(dot))
+        if integrated_amplitude:
+            amp_deg = np.sum(vel_filtered[on:off]) / fs
+        else:
+            q_start = quats[on]
+            q_end = quats[off]
+            dot = np.abs(np.dot(q_start, q_end))
+            dot = np.clip(dot, -1.0, 1.0)
+            amp_deg = np.degrees(2 * np.arccos(dot))
 
         seg_vel = vel_filtered[on:off]
         peak_v = np.max(seg_vel) if len(seg_vel) > 0 else 0.0
 
+        q_start = quats[on]
+        q_end = quats[off]
         q_rel = R.from_quat(q_start).inv() * R.from_quat(q_end)
         rotvec = q_rel.as_rotvec()
         direction = np.degrees(np.arctan2(rotvec[0], rotvec[1]))
