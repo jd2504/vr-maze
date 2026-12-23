@@ -58,7 +58,8 @@ def euler_velocity(quats, fs, euler_order='YXZ'):
     Yaw is unwrapped to handle +-180 wrapping; pitch stays in [-90,90].
     """
     euler = R.from_quat(quats).as_euler(euler_order, degrees=True)
-    v_yaw = np.gradient(euler[:, 0], 1.0 / fs)
+    yaw = np.degrees(np.unwrap(np.radians(euler[:, 0])))
+    v_yaw = np.gradient(yaw, 1.0 / fs)
     v_pitch = np.gradient(euler[:, 1], 1.0 / fs)
     return v_yaw, v_pitch
 
